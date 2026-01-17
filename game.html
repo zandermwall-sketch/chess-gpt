@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Chess vs AI</title>
+<style>
+  body {
+    background:#222;
+    display:flex;
+    justify-content:center;
+    align-items:center;
+    height:100vh;
+    color:white;
+    font-family:sans-serif;
+    position:relative;
+  }
+  #board {
+    display:grid;
+    grid-template-columns:repeat(8,60px);
+    border:4px solid white;
+  }
+  .square {
+    width:60px;
+    height:60px;
+    display:flex;
+    justify-content:center;
+    align-items:center;
+    font-size:36px;
+    cursor:pointer;
+  }
+  .light { background:#eee; color:black; }
+  .dark { background:#777; color:black; }
+  .selected { outline:3px solid red; }
+  #difficulty {
+    font-size:16px;
+    padding:2px 5px;
+  }
+</style>
+</head>
+<body>
+
+<!-- Difficulty selector -->
+<div style="position:absolute;top:10px;left:10px;color:white;">
+  Difficulty: 
+  <select id="difficulty">
+    <option value="easy">Easy</option>
+    <option value="medium" selected>Medium</option>
+    <option value="hard">Hard</option>
+  </select>
+</div>
+
+<div id="board"></div>
+
+<script>
+const boardEl = document.getElementById("board");
+
+const symbols = {
+  P:"♙",R:"♖",N:"♘",B:"♗",Q:"♕",K:"♔",
+  p:"♟",r:"♜",n:"♞",b:"♝",q:"♛",k:"♚"
+};
+
+const pieceValue = {p:1,n:3,b:3,r:5,q:9,k:1000};
+
+// Board state
+let board = [
+  "rnbqkbnr",
+  "pppppppp",
+  "........",
+  "........",
+  "........",
+  "........",
+  "PPPPPPPP",
+  "RNBQKBNR"
+].map(r=>r.split(""));
+
+// Game state
+let selected = null;
+let turn = "white";
+
+/* ================= RENDER ================= */
+function draw(){
+  boardEl.innerHTML="";
+  for(let y=0;y<8;y++){
+    for(let x=0;x<8;x++){
+      const d=document.createElement("div");
+      d.className="square "+((x+y)%2?"dark":"light");
+      if(selected && selected.x===x && selected.y===y) d.classList.add("selected");
+      if(board[y][x]!=".") d.textContent=symbols[board[y][x]];
+      d.onclick=()=>clickSquare(x,y);
+      boardEl.appendChild(d);
+    }
+  }
+}
+
+/* ================= CLICK ================= */
+function clickSquare(x,y){
+  if(turn!=="white") return;
+
+  const p = board[y][x];
+
+  if(selected){
+    if(isLegalMove(selected.x,selected.y,x,y,true)){
+      makeMove(selected.x,selected.y,x,y);
+      selected = null;
+      turn="black";
+      draw();
+      setTimeout(aiMove,200);
+    } else selected = null;
+  } else if(p!=="." && p===p.toUpperCase()){
+    selected={x,y};
+  }
+
+  draw();
+}
+
+/* ================= HELPERS ================= */
+function makeMove(x1,y1,x2,y2){
+  board[y2][x2]=board[y1][x1];
+  board[y1][x1]=".";
+}
+
+function cloneBoard(){
+  return board.map(r=>r.slice());
+}
+
+function sameColor(p1,p2){
+  if(p1==="."||p2===".") return false;
+  return (p1===p1.toUpperCase()) === (p2===p2.toUpperCase());
+}
+
+function isPathClear(x1,y1,x2,y2){
+  const dx = x2-x1;
+  const dy = y2-y1;
+  const stepX = dx===0?0:dx/Math.abs(dx);
+  const stepY = dy===0?0:dy/Math.abs(dy);
+  let x=x1+stepX, y=y1+stepY;
+  while(x!==x2 || y!==y2){
+    if(board[y][x] !== ".") return false;
+    x+=stepX; y+=stepY;
+  }
+  return true;
+}
+
+/* ================= MOVE VALIDATION ================= */
+function isLegalMove(x1,y1,x2,y2,checkKing){
+  const p=board[y1][x1];
+  if(p==="") return false;
+  const target=board[y2][x2];
+  const isWhite=p===p.toUpperCase();
+  if(sameColor(p,target)) return false;
+
+  const dx=x2-x1, dy=y2-y1;
+  const adx=Math.abs(dx), ady=Math.abs(dy);
+  let ok=false;
+
+  switch(p.toLowerCase()){
+    case "p": {
+      const dir=isWhite?-1:1;
+      const start=isWhite?6:1;
+      if(dx===0 && dy===dir && target===".") ok=true;
+      if(dx===0 && dy===2*dir && y1===start && target==="." && board[y1+dir][x1]===".") ok=true;
+      if(Math.abs(dx)===1 && dy===dir && target!==".") ok=true;
+      break;
+    }
+    case "r": ok=(dx===0||dy===0) && isPathClear(x1,y1,x2,y2); break;
+    case "b": ok=(adx===ady) && isPathClear(x1,y1,x2,y2); break;
+    case "q": ok=(dx===0||dy===0||adx===ady) && isPathClear(x1,y1,x2,y2); break;
+    case "n": ok=adx*ady===2; break;
+    case "k": ok=adx<=1 && ady<=1; break;
+  }
+
+  if(!ok) return false;
+
+  if(checkKing){
+    const save=cloneBoard();
+    makeMove(x1,y1,x2,y2);
+    const inCheck=isKingInCheck(isWhite);
+    board=save;
+    return !inCheck;
+  }
+
+  return true;
+}
+
+/* ================= CHECK ================= */
+function isKingInCheck(isWhite){
+  let kx,ky;
+  for(let y=0;y<8;y++)
+    for(let x=0;x<8;x++)
+      if(board[y][x]===(isWhite?"K":"k")){kx=x;ky=y;}
+  for(let y=0;y<8;y++)
+    for(let x=0;x<8;x++){
+      const p=board[y][x];
+      if(p!=="." && (p===p.toUpperCase())!==isWhite){
+        if(isLegalMove(x,y,kx,ky,false)) return true;
+      }
+    }
+  return false;
+}
+
+function hasAnyLegalMove(isWhite){
+  for(let y=0;y<8;y++)
+    for(let x=0;x<8;x++){
+      const p=board[y][x];
+      if(p!=="." && (p===p.toUpperCase())===isWhite){
+        for(let y2=0;y2<8;y2++)
+          for(let x2=0;x2<8;x2++)
+            if(isLegalMove(x,y,x2,y2,true)) return true;
+      }
+    }
+  return false;
+}
+
+/* ================= AI ================= */
+function aiMove(){
+  const difficulty = document.getElementById("difficulty").value;
+
+  let moves=[];
+  for(let y=0;y<8;y++)
+    for(let x=0;x<8;x++){
+      const p=board[y][x];
+      if(p!=="." && p===p.toLowerCase()){
+        for(let y2=0;y2<8;y2++)
+          for(let x2=0;x2<8;x2++)
+            if(isLegalMove(x,y,x2,y2,true))
+              moves.push({x,y,x2,y2,capture:board[y2][x2]});
+      }
+    }
+
+  if(moves.length===0){
+    alert(isKingInCheck(false)?"Checkmate! You win!":"Stalemate!");
+    return;
+  }
+
+  let chosenMove;
+
+  if(difficulty==="easy"){
+    chosenMove = moves[Math.floor(Math.random()*moves.length)];
+  } else if(difficulty==="medium"){
+    const captureMoves = moves.filter(m => m.capture !== ".");
+    if(captureMoves.length > 0){
+      captureMoves.sort((a,b)=>{
+        return pieceValue[b.capture.toLowerCase()] - pieceValue[a.capture.toLowerCase()];
+      });
+      chosenMove = captureMoves[0];
+    } else {
+      chosenMove = moves[Math.floor(Math.random()*moves.length)];
+    }
+  } else if(difficulty==="hard"){
+    let bestScore = -Infinity;
+    for(const m of moves){
+      const save = cloneBoard();
+      makeMove(m.x,m.y,m.x2,m.y2);
+      const score = evaluateBoard();
+      if(score > bestScore){
+        bestScore = score;
+        chosenMove = m;
+      }
+      board = save;
+    }
+  }
+
+  makeMove(chosenMove.x,chosenMove.y,chosenMove.x2,chosenMove.y2);
+  turn="white";
+  draw();
+
+  if(isKingInCheck(true) && !hasAnyLegalMove(true)){
+    alert("Checkmate! AI wins!");
+  }
+}
+
+// Evaluate board from black's perspective
+function evaluateBoard(){
+  let score = 0;
+  for(let y=0;y<8;y++){
+    for(let x=0;x<8;x++){
+      const p = board[y][x];
+      if(p!=="." && pieceValue[p.toLowerCase()]){
+        score += (p===p.toLowerCase()?1:-1) * pieceValue[p.toLowerCase()];
+      }
+    }
+  }
+  return score;
+}
+
+/* ================= START ================= */
+draw();
+</script>
+
+</body>
+</html>
